@@ -8,11 +8,11 @@ library(leaflet)
 
 # ===== GLOBAL: read app data once, from public GitHub Raw links =====
 base_url <- "https://raw.githubusercontent.com/mmalo5/stat440-chicago-crashes/main/data/summaries/"
-crashes_detail <- read_csv(paste0(base_url, "crashes-detail.csv"))   # injury crashes, 2024+
-by_hour        <- read_csv(paste0(base_url, "by-hour.csv"))
-by_weather     <- read_csv(paste0(base_url, "by-weather.csv"))
-by_spot        <- read_csv(paste0(base_url, "by-spot.csv"))
-by_street      <- read_csv(paste0(base_url, "by-street.csv"))
+crashes_detail <- read_csv(paste0(base_url, "crashes-detail.csv"), show_col_types = FALSE)   # injury crashes, 2024+
+by_hour        <- read_csv(paste0(base_url, "by-hour.csv"), show_col_types = FALSE)
+by_weather     <- read_csv(paste0(base_url, "by-weather.csv"), show_col_types = FALSE)
+by_spot        <- read_csv(paste0(base_url, "by-spot.csv"), show_col_types = FALSE)
+by_street      <- read_csv(paste0(base_url, "by-street.csv"), show_col_types = FALSE)
 
 # ===== UI =====
 ui <- dashboardPage(
