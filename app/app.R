@@ -40,10 +40,20 @@ ui <- dashboardPage(
       tabItem(tabName = "overview",
               h2("Chicago Traffic Crashes Dashboard Overview"),
               p("Explore injury crash trends across Chicago from 2024 to 2026. Use the sidebar filters to explore how weather, lighting, time of day, and location relate to when and where injury crashes happen."),
-              valueBoxOutput("n_crashes_box")),
+              fluidRow(
+                valueBoxOutput("n_crashes_box",  width = 4),
+                valueBoxOutput("n_injuries_box", width = 4),
+                valueBoxOutput("top_type_box",   width = 4)
+              )),
       tabItem(tabName = "explorer",
               h2("Data Explorer"),
-              DTOutput("detail_table")),
+              tabsetPanel(
+                tabPanel("Injury crashes (filtered)",
+                         DTOutput("detail_table")),
+                tabPanel("Most dangerous spots",
+                         p("Locations are rounded to a ~100 m grid (a proxy for intersections). Uses all crashes 2018-2026; not affected by the sidebar filters."),
+                         DTOutput("spots_table"))
+              )),
       tabItem(tabName = "results",
               h2("Results/Findings"),
               plotlyOutput("hour_plot")),
@@ -88,12 +98,50 @@ server <- function(input, output, session) {
   })
   
   output$n_crashes_box <- renderValueBox({
-    valueBox(nrow(filtered()), "Injury crashes matching your filters", icon = icon("car-crash"), color = "purple")
+    valueBox(format(nrow(filtered()), big.mark = ","), "Injury crashes matching your filters", icon = icon("car-crash"), color = "purple")  
+    })
+  
+  # Box 2: total people injured in the filtered crashes
+  output$n_injuries_box <- renderValueBox({
+    valueBox(format(sum(filtered()$injuries_total, na.rm = TRUE), big.mark = ","),
+             "People injured", icon = icon("user-injured"), color = "red")
   })
   
+  # Box 3: most common first crash type under the current filters
+  output$top_type_box <- renderValueBox({
+    req(nrow(filtered()) > 0)
+    top_type <- filtered() |>
+      count(first_crash_type, sort = TRUE) |>
+      slice(1)
+    valueBox(tags$p(top_type$first_crash_type, style = "font-size: 60%"),
+             "Most common crash type", icon = icon("car-side"), color = "orange")
+  })
+  
+  # Table 1: filtered injury crashes with readable columns
   output$detail_table <- renderDT({
     req(nrow(filtered()) > 0)
-    datatable(filtered(), rownames = FALSE, options = list(pageLength = 10, scrollX = TRUE))
+    table_data <- filtered() |>
+      mutate(crash_date = format(crash_date, "%Y-%m-%d %H:%M")) |>   # drop the misleading "Z"
+      select(crash_date, weekday, street_name, weather_condition,
+             lighting_condition, first_crash_type, injuries_total)
+    datatable(table_data, rownames = FALSE,
+              colnames = c("Date/time", "Weekday", "Street", "Weather",
+                           "Lighting", "Crash type", "Injuries"),
+              options = list(pageLength = 10, scrollX = TRUE))
+  })
+  
+  # Table 2: top spots ranked by injury crashes (summary file, not filtered)
+  output$spots_table <- renderDT({
+    # Step 1: build the data
+    spots <- by_spot |>
+      arrange(desc(injury_crashes)) |>
+      select(street, n_crashes, injury_crashes, injury_share)
+    
+    # Step 2: display it (column 4 = injury share, shown as %)
+    datatable(spots, rownames = FALSE,
+              colnames = c("Street", "Number of Crashes", "Injury Crashes", "Injury Share"),
+              options = list(pageLength = 10)) |>
+      formatPercentage(4, digits = 1)
   })
   
   output$hour_plot <- renderPlotly({
