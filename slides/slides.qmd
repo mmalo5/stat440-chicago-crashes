@@ -1,0 +1,204 @@
+---
+title: "Chicago Traffic Crashes"
+subtitle: "STAT 440 Final Portfolio"
+author: "Miles Maloney"
+date: today
+format:
+  revealjs:
+    smaller: true
+    slide-number: true
+    footer: "STAT 440 · Chicago Traffic Crashes"
+---
+
+```{r}
+#| include: false
+library(tidyverse)
+base_url <- "https://raw.githubusercontent.com/mmalo5/stat440-chicago-crashes/main/data/summaries/"
+by_hour <- read_csv(paste0(base_url, "by-hour.csv"), show_col_types = FALSE)
+by_weather <- read_csv(paste0(base_url, "by-weather.csv"), show_col_types = FALSE)
+by_spot <- read_csv(paste0(base_url, "by-spot.csv"), show_col_types = FALSE)
+```
+
+## Motivation
+
+- Goal: Analyze Chicago crash data to find the most dangerous locations and intersections, and the factors most associated with the crashes. 
+- The data covers almost a decade of crashes (2018–2026) from the City of Chicago data portal
+- This topic interests me because, being from Chicago, I want to analyze what causes the accidents and crashes that happen so often. 
+
+## Guiding questions
+
+- Where: Which locations have the most injury crashes?
+- Which conditions: How do weather factors relate to whether a crash causes an injury?
+- When: What times of day have the most injury crashes, and when is the injury risk highest?
+
+# Data
+
+## Data source
+
+- City of Chicago Data Portal, "Traffic Crashes - Crashes"
+- raw file: 1,115,837 rows × 49 columns (~702 MB)
+- downloaded Nov 22, 2026 (latest crash that day)
+- 1 row = details about 1 crash
+
+## Messy vs. Clean
+
+- Early years, 2013-2017, are incomplete. I kept January 1st, 2018 - November 21st, 2026
+- 8282 crashes do not have coordinates. Those are mostly O'Hare roads or expressways.
+- 45.1% of crashes list the cause as unknown or not applicable.
+- The hit-and-run column is mostly blank, so I am assuming the blank means no hit-and-run.
+- Times are labeled as UTC, but are actually Chicago local time (CT) so I did not convert it.
+
+# ETL Methods
+
+## Extract
+
+- The raw file was too big (702 MB) for the repo, so I used a GitHub Release (raw-data-v1).
+- I read straight from the public release link, so it is reproducible and anyone can rerun it.
+- No local files were needed in this project. 
+
+## Transform
+
+- File: etl-crashes.R: filter to 2018–2026, which was 977,907 crashes × 17 columns.
+- 0 duplicate rows, 0 duplicate crash IDs.
+- Split 8 text columns into lookup tables. Examples: weather (12), lighting (6), surface (7), first crash type (18), cause (40).
+
+```{r}
+#| eval: false
+# key steps from etl-crashes.R
+crashes_dated <- raw_crashes |>
+  mutate(CRASH_DATE = mdy_hms(CRASH_DATE))
+
+crashes_window <- crashes_dated |>
+  filter(CRASH_DATE >= ymd_hms("2018-01-01 00:00:00"),
+         CRASH_DATE <  ymd_hms("2026-11-22 00:00:00")) # 977,907 rows
+
+weather_lookup <- crashes_coded |>
+  distinct(weather_id, weather_condition) 
+```
+
+## Load
+
+- Cleaned file & lookups were saved to data/ on GitHub.
+- Injury Flag: injuries_total > 0 (There were 149,670 injury crashes, about 15.3% of total crashes).
+- Load app: app-data.R built 11 small summary files in data/summaries/
+- Detailed file for the app: injury crashes >=2024 with coordinates (53,052 rows, 5MB).
+- Dashboard reads only public GitHub raw links, so it is reproducible.
+
+## Validation
+
+- Summary totals sum back to 977,907, which is the number of crashes.
+- Weekday × Hour table has 168 rows (confirms the 7 × 24).
+- Dashboard value box = 53,052, and 53,052 = number of rows in detail file.
+- The findings numbers match the exploration results.
+
+# Findings
+
+## When: crash volume
+
+- Crashes are most common in the afternoon rush. They peak at 3pm (76,007 crashes, 2018-2026).
+- Injury crashes (from 2024 and after) peak between 3pm–5pm, there are about 4000 per hour.
+
+```{r}
+#| echo: false
+#| fig-height: 4
+ggplot(by_hour, aes(x = hour, y = n_crashes)) +
+  geom_col(fill = "lightblue") +
+  scale_x_continuous(breaks = seq(0, 21, by = 3)) +
+  labs(title = "Crashes peak in the afternoon rush",
+       x = "Hour of day (0 = midnight, CT)", y = "Crashes (2018-2026)") +
+  theme_minimal()
+```
+
+## When: injury risk
+
+- Share of crashes causing an injury is highest late at night (percent at 2am = 19.1%).
+- Share of crashes causing an injury is lowest mid-morning (percent at 10am = 13.2%).
+- The busiest time does not equate to the riskiest time.
+
+```{r}
+#| echo: false
+#| fig-height: 4
+ggplot(by_hour, aes(x = hour, y = injury_share)) +
+  geom_line(color = "darkred") + geom_point(color = "darkred") +
+  scale_x_continuous(breaks = seq(0, 21, by = 3)) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Injury risk is highest late at night",
+       x = "Hour of day (0 = midnight, CT)", y = "Share of crashes with an injury") +
+  theme_minimal()
+```
+
+## Conditions
+
+- Rain: 18.9% injury share vs. Clear: 15.8%
+- Snow is lower: 12.8% (possibly due to slower driving).
+- Small weather groups do not have enough crashes to come to conclusions with.
+
+```{r}
+#| echo: false
+#| fig-height: 4
+by_weather |>
+  filter(n_crashes >= 1000) |>
+  ggplot(aes(x = reorder(weather_condition, injury_share), y = injury_share)) +
+  geom_col(fill = "darkred") +
+  coord_flip() +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Rain has a higher injury share than clear weather",
+       x = NULL, y = "Share of crashes with an injury") +
+  theme_minimal()
+```
+
+## Where
+
+- The top spot is Stony Island Ave (224 injury crashes, 21.1% of crashes there caused an injury).
+- Stony Island appears twice in the top 2, Lake Shore Dr NB is 3rd (201 injury crashes).
+- O'Hare St: many crashes (1787 crashes), but a fairly low injury share (9.7%).
+- The spots are coordinates rounded to ~100 m grid, a proxy for the intersections.
+
+```{r}
+#| echo: false
+by_spot |>
+  arrange(desc(injury_crashes)) |>
+  head(5) |>
+  mutate(injury_share = paste0(round(injury_share * 100, 1), "%")) |>
+  select(street, n_crashes, injury_crashes, injury_share) |>
+  knitr::kable(col.names = c("Nearest street", "Crashes", "Injury crashes", "Injury share"))
+```
+
+## Context: COVID-19
+
+- The daily crashes in 2020 dropped after the March 21st state order to stay-at-home.
+- About 268 crashes/day before March 21st, compared to ~140/day after March 21st.
+- Mar–Apr 2020 averaged 182 crashes/day vs. 315 crashes/day in 2019.
+- The drop of crashes starts between Mar 16-17. It recovers through April. 
+
+# Dashboard
+
+## Dashboard tour
+
+- [link + screenshot]
+- Overview: guiding questions + value boxes that update with filters
+- Data Explorer: filtered crash table + top-200 dangerous spots
+- Results: hour plots + data-driven findings
+- Crash Map: clustered crashes + dangerous spots layer
+- About: source, ETL, limitations
+- 5 filters: years, weather, lighting, time of day, street search
+
+## Limitations
+
+- 45.1% of causes unknown → couldn't rank causes reliably
+- crashes without coordinates aren't mapped
+- injury share doesn't account for traffic volume (no exposure data)
+- ~100 m grid is a proxy, not true intersections
+- descriptive associations, not causes
+
+## Conclusions
+
+- <takeaway 1: busiest vs riskiest time>
+- <takeaway 2: rain and injury risk>
+- <takeaway 3: a few corridors (Stony Island, Lake Shore Dr) stand out>
+- <optional: what you'd do next>
+
+## Thank you
+
+- Dashboard: https://mmalo5.shinyapps.io/chicago-crashes/
+- Code: https://github.com/mmalo5/stat440-chicago-crashes
