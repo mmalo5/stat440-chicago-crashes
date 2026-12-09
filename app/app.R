@@ -6,18 +6,18 @@ library(DT)
 library(plotly)
 library(leaflet)
 
-# ===== GLOBAL: read app data once, from public GitHub Raw links =====
+#Global
 base_url <- "https://raw.githubusercontent.com/mmalo5/stat440-chicago-crashes/main/data/summaries/"
 crashes_detail <- read_csv(paste0(base_url, "crashes-detail.csv"), show_col_types = FALSE)   # injury crashes, 2024+
-by_hour        <- read_csv(paste0(base_url, "by-hour.csv"), show_col_types = FALSE)
-by_weather     <- read_csv(paste0(base_url, "by-weather.csv"), show_col_types = FALSE)
-by_spot        <- read_csv(paste0(base_url, "by-spot.csv"), show_col_types = FALSE)
-by_street      <- read_csv(paste0(base_url, "by-street.csv"), show_col_types = FALSE)
+by_hour <- read_csv(paste0(base_url, "by-hour.csv"), show_col_types = FALSE)
+by_weather <- read_csv(paste0(base_url, "by-weather.csv"), show_col_types = FALSE)
+by_spot <- read_csv(paste0(base_url, "by-spot.csv"), show_col_types = FALSE)
+by_street <- read_csv(paste0(base_url, "by-street.csv"), show_col_types = FALSE)
 
-# ===== Key numbers for the findings (computed from the summary files, all crashes 2018-2026) =====
-pct <- function(x) paste0(round(x * 100, 1), "%")   # helper: 0.189 -> "18.9%"
+#Key numbers for the findings (from all crashes 2018-2026)
+pct <- function(x) paste0(round(x * 100, 1), "%")   #0.189 -> "18.9%"
 
-# helper: hour 0-23 -> "12am", "3pm", etc. (CT in Chicago)
+# ex: hour 0-23 -> "12am", "3pm", etc. (CT in Chicago)
 fmt_hour <- function(h) {
   case_when(h == 0  ~ "12am",
             h < 12  ~ paste0(h, "am"),
@@ -25,31 +25,33 @@ fmt_hour <- function(h) {
             TRUE ~ paste0(h - 12, "pm"))
 }
 
-busiest_hour  <- by_hour |> slice_max(n_crashes,    n = 1, with_ties = FALSE)
-riskiest_hour <- by_hour |> slice_max(injury_share, n = 1, with_ties = FALSE)
-safest_hour   <- by_hour |> slice_min(injury_share, n = 1, with_ties = FALSE)
+busiest_hour <- by_hour |> arrange(desc(n_crashes)) |> slice(1)
+riskiest_hour <- by_hour |> arrange(desc(injury_share)) |> slice(1)
+safest_hour <- by_hour |> arrange(injury_share) |> slice(1)
 
-rain_share  <- by_weather |> filter(weather_condition == "RAIN")  |> pull(injury_share)
-clear_share <- by_weather |> filter(weather_condition == "CLEAR") |> pull(injury_share)
-snow_share  <- by_weather |> filter(weather_condition == "SNOW") |> pull(injury_share)
+rain_share <- by_weather |> filter(weather_condition == "RAIN")
+rain_share <- rain_share$injury_share
+clear_share <- by_weather |> filter(weather_condition == "CLEAR")
+clear_share <- clear_share$injury_share
+snow_share <- by_weather |> filter(weather_condition == "SNOW")
+snow_share <- snow_share$injury_share
 
-top_spot <- by_spot |> slice_max(injury_crashes, n = 1, with_ties = FALSE)
+top_spot <- by_spot |> arrange(desc(injury_crashes)) |> slice(1)
 
-# ===== UI =====
+# UI
 ui <- dashboardPage(
   dashboardHeader(title = "Chicago Crash Explorer"),
   dashboardSidebar(
     sidebarMenu(
-      menuItem("Overview",         tabName = "overview", icon = icon("list")),
-      menuItem("Data Explorer",    tabName = "explorer", icon = icon("table")),
+      menuItem("Overview",  tabName = "overview", icon = icon("list")),
+      menuItem("Data Explorer", tabName = "explorer", icon = icon("table")),
       menuItem("Results/Findings", tabName = "results",  icon = icon("chart-bar")),
-      menuItem("Crash Map",        tabName = "map",      icon = icon("map")),
-      menuItem("About",            tabName = "about",    icon = icon("circle-info"))
+      menuItem("Crash Map", tabName = "map", icon = icon("map")),
+      menuItem("About", tabName = "about", icon = icon("circle-info"))
     ),
-    # --- 4+ inputs (apply to every tab through ONE shared reactive) ---
+    # Inputs for tabs
     sliderInput("years", "Years (2026 = Jan-Nov only):",
-                min = 2024, max = 2026, value = c(2024, 2026),
-                step = 1, ticks = FALSE, sep = ""),
+                min = 2024, max = 2026, value = c(2024, 2026), step = 1, sep = ""),
     checkboxGroupInput("weather", "Weather:",
                        choices = sort(unique(crashes_detail$weather_condition)),
                        selected = sort(unique(crashes_detail$weather_condition))),
@@ -104,7 +106,7 @@ ui <- dashboardPage(
               )),
       tabItem(tabName = "map",
               h2("Crash Map"),
-              p("Blue clusters = injury crashes 2024-2026 matching your filters (click a cluster to zoom, a point for details).
+              p("Clusters are injury crashes from 2024-2026 matching selected filters (click a cluster to zoom, click a point for details).
                  Red circles = the 200 most dangerous ~100 m spots, 2018-2026, sized by injury crashes (not affected by filters).
                  Crashes without coordinates are not shown."),
               leafletOutput("crash_map", height = 600)),
@@ -112,12 +114,12 @@ ui <- dashboardPage(
               h2("About the Project"),
               h4("Data source"),
               p("City of Chicago, Traffic Crashes - Crashes (Chicago Data Portal): ",
-                tags$a("data.cityofchicago.org/d/85ca-t3if", href = "https://data.cityofchicago.org/d/85ca-t3if", target = "_blank"),
+                tags$a("data.cityofchicago.org/d/85ca-t3if", href = "https://data.cityofchicago.org/d/85ca-t3if"),
                 ". Downloaded November 22, 2026."),
               h4("How the data was prepared (ETL)"),
               tags$ul(
                 tags$li("Raw file: 1,115,837 crashes × 49 columns, stored as a GitHub Release."),
-                tags$li("Filtered to Jan 1, 2018 to Nov 21, 2026 (977,907 crashes); no duplicate crash IDs; coded columns joined to lookup tables."),
+                tags$li("Filtered to Jan 1, 2018 to Nov 21, 2026 (977,907 crashes); no duplicate crash IDs; text columns split into lookup tables."),
                 tags$li("Summary tables built in R (app-data.R) and read by this app from public GitHub links.")
               ),
               h4("Limitations"),
@@ -128,7 +130,7 @@ ui <- dashboardPage(
               ),
               h4("Tools"),
               p("R: tidyverse, shiny, shinydashboard, DT, plotly, leaflet. Code: ",
-                tags$a("github.com/mmalo5/stat440-chicago-crashes", href = "https://github.com/mmalo5/stat440-chicago-crashes", target = "_blank")),
+                tags$a("github.com/mmalo5/stat440-chicago-crashes", href = "https://github.com/mmalo5/stat440-chicago-crashes")),
               p("Developed by Miles Maloney, STAT 440 (Statistical Data Management), University of Illinois."))
     )
   )
