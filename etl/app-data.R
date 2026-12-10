@@ -25,7 +25,20 @@ crashes_prep <- crashes |>
   left_join(weather_lookup,  by = "weather_id") |>
   left_join(lighting_lookup, by = "lighting_id") |>
   left_join(surface_lookup,  by = "surface_id") |>
-  left_join(type_lookup,     by = "first_crash_type_id")
+  left_join(type_lookup,     by = "first_crash_type_id") |>
+  #grouping categories for dashboard filters
+  mutate(weather_group = case_when(
+      weather_condition == "CLEAR" ~ "Clear",
+      weather_condition == "RAIN" ~ "Rain",
+      weather_condition %in% c("SNOW", "FREEZING RAIN/DRIZZLE", "SLEET/HAIL", "BLOWING SNOW") ~ "Snow/ice",
+      weather_condition == "CLOUDY/OVERCAST" ~ "Cloudy/overcast",
+      .default = "Other/unknown"),
+    crash_type_group = case_when(
+      first_crash_type %in% c("PARKED MOTOR VEHICLE", "REAR END", "SIDESWIPE SAME DIRECTION",
+                              "TURNING", "ANGLE", "FIXED OBJECT",
+                              "PEDESTRIAN", "PEDALCYCLIST") ~ first_crash_type,
+      .default = "Other")
+  )
 nrow(crashes_prep)   # VALIDATE: 977907
 
 # Summaries
@@ -103,6 +116,24 @@ by_spot <- crashes_prep |>
   arrange(desc(injury_crashes)) |>
   slice(1:200)
 
+# summary for results charts and overview cards (all crashes 2018-2026)
+crash_cube <- crashes_prep |>
+  group_by(year, weekday, hour, weather_group, lighting_condition, crash_type_group) |>
+  summarize(n_crashes = n(),
+            injury_crashes = sum(injury_crash, na.rm = TRUE),
+            .groups = "drop")
+sum(crash_cube$n_crashes) == 977907 # should be TRUE
+nrow(crash_cube)
+
+# Monthly totals for the over-time chart
+by_month <- crashes_prep |>
+  mutate(month = as.Date(paste0(format(date, "%Y-%m"), "-01"))) |>
+  group_by(month, weather_group) |>
+  summarize(n_crashes = n(),
+            injury_crashes = sum(injury_crash, na.rm = TRUE),
+            .groups = "drop")
+sum(by_month$n_crashes) == 977907 # should be TRUE
+
 # Crash type
 by_crash_type <- crashes_prep |>
   group_by(first_crash_type) |>
@@ -139,3 +170,6 @@ write_csv(by_spot, "data/summaries/by-spot.csv")
 write_csv(by_crash_type, "data/summaries/by-crash-type.csv")
 write_csv(by_hour_hit_and_run, "data/summaries/by-hour-hit-and-run.csv")
 write_csv(crashes_detail, "data/summaries/crashes-detail.csv")
+write_csv(crash_cube, "data/summaries/crash-cube.csv")
+write_csv(by_month, "data/summaries/by-month.csv")
+
