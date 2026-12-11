@@ -1,43 +1,57 @@
-# app.R: Chicago Traffic Crashes dashboard (STAT 440 final portfolio)
+
+# app.R: Chicago Crash Explorer (STAT 440 final portfolio)
 library(shiny)
-library(shinydashboard)
 library(tidyverse)
 library(DT)
 library(plotly)
 library(leaflet)
 
-#Global
+# ---------------- Global ----------------
+# read the 4 data files once, from public GitHub links
 base_url <- "https://raw.githubusercontent.com/mmalo5/stat440-chicago-crashes/main/data/summaries/"
-crashes_detail <- read_csv(paste0(base_url, "crashes-detail.csv"), show_col_types = FALSE)   # injury crashes, 2024+
-by_hour <- read_csv(paste0(base_url, "by-hour.csv"), show_col_types = FALSE)
-by_weather <- read_csv(paste0(base_url, "by-weather.csv"), show_col_types = FALSE)
-by_spot <- read_csv(paste0(base_url, "by-spot.csv"), show_col_types = FALSE)
-by_street <- read_csv(paste0(base_url, "by-street.csv"), show_col_types = FALSE)
-by_lighting <- read_csv(paste0(base_url, "by-lighting.csv"), show_col_types = FALSE)
-#Key numbers for the findings (from all crashes 2018-2026)
-pct <- function(x) paste0(round(x * 100, 1), "%")   #0.189 -> "18.9%"
+crash_cube     <- read_csv(paste0(base_url, "crash-cube.csv"), show_col_types = FALSE)     # all crashes 2018-2026, summarized
+by_month       <- read_csv(paste0(base_url, "by-month.csv"), show_col_types = FALSE)       # monthly totals (chart 3, Friday)
+by_spot        <- read_csv(paste0(base_url, "by-spot.csv"), show_col_types = FALSE)        # top 200 ~100 m spots
+crashes_detail <- read_csv(paste0(base_url, "crashes-detail.csv"), show_col_types = FALSE) # injury crashes 2024-2026
 
-# ex: hour 0-23 -> "12am", "3pm", etc. (CT in Chicago)
-fmt_hour <- function(h) {
+# city of Chicago colors
+flag_blue <- "#41B6E6"
+flag_red  <- "#E4002B"
+red_dark  <- "#981B1E"
+
+# helpers
+pct <- function(x) paste0(round(x * 100, 1), "%")   # 0.189 -> "18.9%"
+fmt_hour <- function(h) {                            # 0-23 -> "12am", "3pm"
   case_when(h == 0  ~ "12am",
             h < 12  ~ paste0(h, "am"),
             h == 12 ~ "12pm",
-            TRUE ~ paste0(h - 12, "pm"))
+            TRUE    ~ paste0(h - 12, "pm"))
 }
 
-busiest_hour <- by_hour |> arrange(desc(n_crashes)) |> slice(1)
-riskiest_hour <- by_hour |> arrange(desc(injury_share)) |> slice(1)
-safest_hour <- by_hour |> arrange(injury_share) |> slice(1)
+# key numbers for the overview cards for all crashes 2018-2026.
+hour_totals <- crash_cube |>
+  group_by(hour) |>
+  summarize(n_crashes = sum(n_crashes), injury_crashes = sum(injury_crashes)) |>
+  mutate(injury_share = injury_crashes / n_crashes)
 
-rain_share <- by_weather |> filter(weather_condition == "RAIN")
-rain_share <- rain_share$injury_share
-clear_share <- by_weather |> filter(weather_condition == "CLEAR")
+weather_totals <- crash_cube |>
+  group_by(weather_group) |>
+  summarize(n_crashes = sum(n_crashes), injury_crashes = sum(injury_crashes)) |>
+  mutate(injury_share = injury_crashes / n_crashes)
+
+busiest_hour     <- hour_totals |> arrange(desc(n_crashes)) |> slice(1)
+injury_peak_hour <- hour_totals |> arrange(desc(injury_crashes)) |> slice(1)
+riskiest_hour    <- hour_totals |> arrange(desc(injury_share)) |> slice(1)
+safest_hour      <- hour_totals |> arrange(injury_share) |> slice(1)
+
+rain_share  <- weather_totals |> filter(weather_group == "Rain")
+rain_share  <- rain_share$injury_share
+clear_share <- weather_totals |> filter(weather_group == "Clear")
 clear_share <- clear_share$injury_share
-snow_share <- by_weather |> filter(weather_condition == "SNOW")
-snow_share <- snow_share$injury_share
+snow_share  <- weather_totals |> filter(weather_group == "Snow/ice")
+snow_share  <- snow_share$injury_share
 
-top_spot <- by_spot |> arrange(desc(injury_crashes)) |> slice(1)
-
+# hand-labeled cross streets for the top 10 spots (the data only lists one street)
 spot_labels <- tibble(
   lat_r = c(41.751, 41.722, 41.901, 41.976, 41.791, 41.823, 41.773, 41.888, 41.871, 41.895),
   lon_r = c(-87.586, -87.585, -87.620, -87.905, -87.580, -87.685, -87.630, -87.621, -87.745, -87.746),
@@ -58,251 +72,247 @@ top_spots <- by_spot |>
   slice(1:10) |>
   left_join(spot_labels, by = c("lat_r", "lon_r"))
 
-# lighting: darkness vs. daylight injury share
-dark_share <- by_lighting |> filter(lighting_condition == "DARKNESS, LIGHTED ROAD")
-dark_share <- dark_share$injury_share
-day_share <- by_lighting |> filter(lighting_condition == "DAYLIGHT")
-day_share <- day_share$injury_share
+# choices for the Results pulldowns
+weather_choices  <- sort(unique(crash_cube$weather_group))
+lighting_choices <- c("All", sort(unique(crash_cube$lighting_condition)))
+day_choices      <- c("All days", "Monday", "Tuesday", "Wednesday", "Thursday",
+                      "Friday", "Saturday", "Sunday")
+type_choices     <- c("All crash types", sort(unique(crash_cube$crash_type_group)))
 
-# street with most injury crashes
-top_street <- by_street |> arrange(desc(injury_crashes)) |> slice(1)
-
-# UI
-ui <- dashboardPage(
-  dashboardHeader(title = "Chicago Crash Explorer"),
-  dashboardSidebar(
-    sidebarMenu(
-      menuItem("Overview",  tabName = "overview", icon = icon("list")),
-      menuItem("Data Explorer", tabName = "explorer", icon = icon("table")),
-      menuItem("Results/Findings", tabName = "results",  icon = icon("chart-bar")),
-      menuItem("Crash Map", tabName = "map", icon = icon("map")),
-      menuItem("About", tabName = "about", icon = icon("circle-info"))
-    ),
-    # Inputs for tabs
-    sliderInput("years", "Years (2026 = Jan-Nov only):",
-                min = 2024, max = 2026, value = c(2024, 2026), step = 1, sep = ""),
-    checkboxGroupInput("weather", "Weather:",
-                       choices = sort(unique(crashes_detail$weather_condition)),
-                       selected = sort(unique(crashes_detail$weather_condition))),
-    selectInput("lighting", "Lighting:",
-                choices = c("All", sort(unique(crashes_detail$lighting_condition)))),
-    radioButtons("time_of_day", "Time of day:", choices = c("All", "Day (6am-6pm)", "Night")),
-    textInput("street", "Search street name:", placeholder = "e.g. WESTERN")
-  ),
-  dashboardBody(
-    tabItems(
-      tabItem(tabName = "overview",
-              h2("Chicago Traffic Crashes Dashboard Overview"),
-              p("Explore injury crash trends across Chicago from 2024 to 2026. Use the sidebar filters to explore how weather, lighting, time of day, and location relate to when and where injury crashes happen."),
-              h4("Guiding questions"),
-              tags$ul(
-                tags$li("Where: Which locations in Chicago have the most injury crashes?"),
-                tags$li("Which conditions: How do weather and lighting relate to whether a crash causes an injury?"),
-                tags$li("When: At what times of day do injury crashes happen most, and when is injury risk highest?")
-              ),
-              fluidRow(
-                valueBoxOutput("n_crashes_box",  width = 4),
-                valueBoxOutput("n_injuries_box", width = 4),
-                valueBoxOutput("top_type_box",   width = 4)
-              )),
-      tabItem(tabName = "explorer",
-              h2("Data Explorer"),
-              tabsetPanel(
-                tabPanel("Injury crashes (filtered)",
-                         DTOutput("detail_table")),
-                tabPanel("Most dangerous spots",
-                         p("Locations are rounded to a ~100 m grid (a proxy for intersections). Uses all crashes 2018-2026; not affected by the sidebar filters."),
-                         DTOutput("spots_table"))
-              )),
-      tabItem(tabName = "results",
-              h2("Results/Findings"),
-              fluidRow(
-                box(width = 6, plotlyOutput("hour_plot"), textOutput("hour_summary")),
-                box(width = 6, plotlyOutput("share_plot"),
-                    p("Injury share uses all 977,907 crashes (2018-2026) and is not affected by the filters."))
-              ),
-              h3("Key findings"),
-              tags$ol(
-                tags$li(paste0("When: Crashes are most common at ", fmt_hour(busiest_hour$hour),
-                               " (", format(busiest_hour$n_crashes, big.mark = ","), " crashes), but the share causing an injury is highest at ",
-                               fmt_hour(riskiest_hour$hour), " (", pct(riskiest_hour$injury_share), ") vs. ",
-                               pct(safest_hour$injury_share), " at ", fmt_hour(safest_hour$hour), ".")),
-                tags$li(paste0("Conditions: Rain is associated with a higher injury share (", pct(rain_share),
-                               ") than clear weather (", pct(clear_share), "); snow is lower (",
-                               pct(snow_share), "), possibly because drivers slow down.")),
-                tags$li(paste0("Where: ", top_spot$street, " had the most injury crashes of any ~100 m spot (",
-                               top_spot$injury_crashes, " injury crashes, 2018-2026)."))
-              )),
-      tabItem(tabName = "map",
-              h2("Crash Map"),
-              p("Clusters are injury crashes from 2024-2026 matching selected filters (click a cluster to zoom, click a point for details).
-                 Red circles = the 200 most dangerous ~100 m spots, 2018-2026, sized by injury crashes (not affected by filters).
-                 Crashes without coordinates are not shown."),
-              leafletOutput("crash_map", height = 600)),
-      tabItem(tabName = "about",
-              h2("About the Project"),
-              h4("Data source"),
-              p("City of Chicago, Traffic Crashes - Crashes (Chicago Data Portal): ",
-                tags$a("data.cityofchicago.org/d/85ca-t3if", href = "https://data.cityofchicago.org/d/85ca-t3if"),
-                ". Downloaded November 22, 2026."),
-              h4("How the data was prepared (ETL)"),
-              tags$ul(
-                tags$li("Raw file: 1,115,837 crashes × 49 columns, stored as a GitHub Release."),
-                tags$li("Filtered to Jan 1, 2018 to Nov 21, 2026 (977,907 crashes); no duplicate crash IDs; text columns split into lookup tables."),
-                tags$li("Summary tables built in R (app-data.R) and read by this app from public GitHub links.")
-              ),
-              h4("Limitations"),
-              tags$ul(
-                tags$li("45.1% of crashes have an unknown or 'not applicable' cause."),
-                tags$li("Crashes without coordinates (mostly O'Hare roads and expressways) are not on the map."),
-                tags$li("Results are descriptive associations, not causes; injury share does not account for traffic volume.")
-              ),
-              h4("Tools"),
-              p("R: tidyverse, shiny, shinydashboard, DT, plotly, leaflet. Code: ",
-                tags$a("github.com/mmalo5/stat440-chicago-crashes", href = "https://github.com/mmalo5/stat440-chicago-crashes")),
-              p("Developed by Miles Maloney, STAT 440 (Statistical Data Management), University of Illinois."))
-    )
+# ---------------- UI ----------------
+ui <- navbarPage(
+  title = "Chicago Crash Explorer",
+  
+  # Page 1: Overview (no sidebar)
+  tabPanel("Overview",
+           p(strong("CHICAGO TRAFFIC CRASHES · 2018 – NOV 2026")),
+           h2("Where, when, and under what conditions vehicle crashes resulted in injuries"),
+           p("Use the tabs above to explore charts, a crash map, and the data behind them."),
+           fluidRow(
+             column(4, wellPanel(
+               h5("WHERE?"),
+               h2(top_spots$injury_crashes[1]),
+               p(paste0("injury crashes near ", top_spots$intersection[1], ", the most of any location in the city (2018-2026).")))),
+             column(4, wellPanel(
+               h5("WHEN?"),
+               h2(fmt_hour(busiest_hour$hour)),
+               p(paste0("is the busiest hour for crashes. Injury crashes peak at ",
+                        fmt_hour(injury_peak_hour$hour), ".")))),
+             column(4, wellPanel(
+               h5("WHICH CONDITIONS?"),
+               h2(pct(rain_share)),
+               p(paste0("of crashes in rain involve an injury, vs ", pct(clear_share),
+                        " in clear weather and ", pct(snow_share), " in snow/ice."))))),
+           p("Charts and cards use all of the 977,907 crashes from 2018-2026. The map and crash table show the injury crashes from 2024-2026.")),
+  
+  # Page 2: Results/Findings (sidebar)
+  tabPanel("Results/Findings",
+           sidebarLayout(
+             sidebarPanel(width = 3,
+                          sliderInput("res_years", "Years:", min = 2018, max = 2026,
+                                      value = c(2018, 2026), step = 1, sep = ""),
+                          checkboxGroupInput("res_weather", "Weather:",
+                                             choices = weather_choices, selected = weather_choices),
+                          selectInput("res_lighting", "Lighting:", choices = lighting_choices),
+                          p("Note: 2026 includes Jan-Nov only")),
+             mainPanel(width = 9,
+                       h3("When crashes happen, and when injuries occur"),
+                       fluidRow(
+                         column(6, selectInput("res_day", "Day of week:", choices = day_choices)),
+                         column(6, selectInput("res_type", "Crash type:", choices = type_choices))),
+                       h4("Crashes and injury crashes both peak in the late afternoon"),
+                       plotlyOutput("hour_bars"),
+                       textOutput("hour_text"),
+                       h4("Fewer crashes happen at night, but a larger share of them injure someone"),
+                       plotlyOutput("share_line"),
+                       textOutput("share_text"),
+                       p("With narrow filters, points during the night are based on only a few crashes and may jump around."),
+                       # Friday: chart 3 (over time), chart 4 (weather), chart 5 (top intersections)
+                       hr()
+             ))),
+  
+  # Page 3: Crash Map (sidebar, no year slider)
+  tabPanel("Crash Map",
+           sidebarLayout(
+             sidebarPanel(width = 3,
+                          radioButtons("map_time", "Time of day:", choices = c("All", "Day (6am-6pm)", "Night")),
+                          textInput("map_street", "Search street name:", placeholder = "e.g. WESTERN"),
+                          p("Injury crashes from 2024-2026: numbered circles = groups, color = group size, red circles = top 200 spots from 2018-2026. Hover over a red circle to see the street.")),
+             mainPanel(width = 9,
+                       leafletOutput("crash_map", height = 800)))),
+  
+  # Page 4: Data Explorer (no sidebar; DT filters)
+  tabPanel("Data Explorer",
+           tabsetPanel(
+             tabPanel("Injury crashes (2024-2026)", DTOutput("detail_table")),
+             tabPanel("Most dangerous spots (2018-2026)",
+                      p("Locations are rounded to a ~100 m grid (a proxy for intersections)."),
+                      DTOutput("spots_table")))),
+  
+  # Page 5: About
+  tabPanel("About",
+           h2("About the Project"),
+           h4("Data source"),
+           p("City of Chicago, Traffic Crashes - Crashes (Chicago Data Portal): ",
+             tags$a("data.cityofchicago.org/d/85ca-t3if", href = "https://data.cityofchicago.org/d/85ca-t3if"),
+             ". Downloaded November 22, 2026."),
+           h4("How the data was prepared (ETL)"),
+           tags$ul(
+             tags$li("Raw file: 1,115,837 crashes × 49 columns, stored as a GitHub Release."),
+             tags$li("Filtered to Jan 1, 2018 to Nov 21, 2026 (977,907 crashes); no duplicate crash IDs; text columns split into lookup tables."),
+             tags$li("Summary tables built in R (app-data.R) and read by this app from public GitHub links.")
+           ),
+           h4("Limitations"),
+           tags$ul(
+             tags$li("45.1% of crashes have an unknown or 'not applicable' cause."),
+             tags$li("Crashes without coordinates (mostly O'Hare roads and expressways) are not on the map."),
+             tags$li("The map and crash table show injury crashes from 2024-2026 only, to keep the map fast."),
+             tags$li("Cross streets for the top 10 spots were looked up by hand; the data lists only one street per crash."),
+             tags$li("Results are descriptive associations, not causes; injury share does not account for traffic volume.")
+           ),
+           h4("Future plans"),
+           tags$ul(
+             tags$li("Let the viewer choose a year range on the map."),
+             tags$li("Add historic traffic volume data to compare crash rates.")
+           ),
+           h4("Tools"),
+           p("R: tidyverse, shiny, DT, plotly, leaflet. Code: ",
+             tags$a("github.com/mmalo5/stat440-chicago-crashes", href = "https://github.com/mmalo5/stat440-chicago-crashes")),
+           p("Developed by Miles Maloney, STAT 440 (Statistical Data Management), University of Illinois.")
   )
 )
 
-# Server
-server <- function(input, output, session) {
+# ---------------- Server ----------------
+server <- function(input, output) {
   
-  # ONE shared filtered dataset that every output uses
-  filtered <- reactive({
-    data <- crashes_detail |>
-      filter(year(crash_date) >= input$years[1],
-             year(crash_date) <= input$years[2],
-             weather_condition %in% input$weather)
-    
-    # 1. Lighting filter
-    if (input$lighting != "All") {
-      data <- data |> filter(lighting_condition == input$lighting)
-    }
-    
-    # 2. Time of day filter: "Day" = hours 6-17 (6:00am-5:59pm), "Night" = all other hours
-    if (input$time_of_day == "Day (6am-6pm)") {
-      data <- data |> filter(hour >= 6 & hour <= 17)
-    } else if (input$time_of_day == "Night") {
-      data <- data |> filter(hour < 6 | hour > 17)
-    }
-    
-    # 3. Street search filter (case-insensitive search)
-    if (!is.null(input$street) && input$street != "") {
-      data <- data |> filter(str_detect(str_to_upper(street_name), fixed(str_to_upper(input$street))))
-    }
-    
-    data
+  # Results: cube filtered by the sidebar + pulldowns
+  cube_filtered <- reactive({
+    d <- crash_cube |>
+      filter(year >= input$res_years[1], year <= input$res_years[2],
+             weather_group %in% input$res_weather)
+    if (input$res_lighting != "All") d <- d |> filter(lighting_condition == input$res_lighting)
+    if (input$res_day != "All days") d <- d |> filter(weekday == input$res_day)
+    if (input$res_type != "All crash types") d <- d |> filter(crash_type_group == input$res_type)
+    d
   })
   
-  output$n_crashes_box <- renderValueBox({
-    valueBox(format(nrow(filtered()), big.mark = ","), "Injury crashes matching your filters", icon = icon("car-crash"), color = "purple")  
-    })
-  
-  # Box 2: total people injured in the filtered crashes
-  output$n_injuries_box <- renderValueBox({
-    valueBox(format(sum(filtered()$injuries_total, na.rm = TRUE), big.mark = ","),
-             "People injured", icon = icon("user-injured"), color = "red")
+  # totals by hour for the current filters (share computed AFTER filtering)
+  hour_summary <- reactive({
+    cube_filtered() |>
+      group_by(hour) |>
+      summarize(n_crashes = sum(n_crashes), injury_crashes = sum(injury_crashes)) |>
+      mutate(injury_share = injury_crashes / n_crashes)
   })
   
-  # Box 3: most common first crash type under the current filters
-  output$top_type_box <- renderValueBox({
-    req(nrow(filtered()) > 0)
-    top_type <- filtered() |>
-      count(first_crash_type, sort = TRUE) |>
-      slice(1)
-    valueBox(tags$p(top_type$first_crash_type, style = "font-size: 60%"),
-             "Most common crash type", icon = icon("car-side"), color = "orange")
+  # Chart 1: all crashes vs injury crashes by hour (side-by-side bars)
+  output$hour_bars <- renderPlotly({
+    req(nrow(hour_summary()) > 0)
+    p <- hour_summary() |>
+      pivot_longer(c(n_crashes, injury_crashes), names_to = "type", values_to = "count") |>
+      mutate(type = if_else(type == "n_crashes", "All crashes", "Injury crashes")) |>
+      ggplot(aes(x = hour, y = count, fill = type)) +
+      geom_col(position = "dodge") +
+      scale_fill_manual(values = c("All crashes" = flag_blue, "Injury crashes" = flag_red)) +
+      scale_x_continuous(breaks = seq(0, 21, by = 3), labels = fmt_hour(seq(0, 21, by = 3))) +
+      scale_y_continuous(labels = scales::comma) +
+      labs(x = "Hour of day (CT)", y = "Crashes", fill = NULL) +
+      theme_minimal()
+    ggplotly(p) |> config(displayModeBar = FALSE)
   })
   
-  # Table 1: filtered injury crashes with readable columns
+  output$hour_text <- renderText({
+    req(nrow(hour_summary()) > 0)
+    top_all <- hour_summary() |> arrange(desc(n_crashes)) |> slice(1)
+    top_inj <- hour_summary() |> arrange(desc(injury_crashes)) |> slice(1)
+    paste0("For the selected filters, crashes peak at ", fmt_hour(top_all$hour),
+           " and injury crashes peak at ", fmt_hour(top_inj$hour), ".")
+  })
+  
+  # Chart 2: share of crashes with an injury by hour (y-axis starts at 0)
+  output$share_line <- renderPlotly({
+    req(nrow(hour_summary()) > 0)
+    top_y <- max(0.25, max(hour_summary()$injury_share))   # at least 0-25%, taller if a filter needs it
+    p <- ggplot(hour_summary(), aes(x = hour, y = injury_share)) +
+      geom_line(color = flag_red) + geom_point(color = flag_red) +
+      scale_y_continuous(limits = c(0, top_y), labels = scales::percent) +
+      scale_x_continuous(breaks = seq(0, 21, by = 3), labels = fmt_hour(seq(0, 21, by = 3))) +
+      labs(x = "Hour of day (CT)", y = "Share of crashes with an injury") +
+      theme_minimal()
+    ggplotly(p) |> config(displayModeBar = FALSE)
+  })
+  
+  output$share_text <- renderText({
+    req(nrow(hour_summary()) > 0)
+    high <- hour_summary() |> arrange(desc(injury_share)) |> slice(1)
+    low  <- hour_summary() |> arrange(injury_share) |> slice(1)
+    paste0("Out of every 100 crashes at ", fmt_hour(high$hour), ", about ",
+           round(high$injury_share * 100), " injure someone. At ", fmt_hour(low$hour),
+           ", it is about ", round(low$injury_share * 100), ".")
+  })
+  
+  # Map: injury crashes filtered by time of day + street search
+  map_filtered <- reactive({
+    d <- crashes_detail
+    if (input$map_time == "Day (6am-6pm)") {
+      d <- d |> filter(hour >= 6 & hour <= 17)
+    } else if (input$map_time == "Night") {
+      d <- d |> filter(hour < 6 | hour > 17)
+    }
+    if (input$map_street != "") {
+      d <- d |> filter(str_detect(str_to_upper(street_name), str_to_upper(input$map_street)))
+    }
+    d
+  })
+  
+  output$crash_map <- renderLeaflet({
+    req(nrow(map_filtered()) > 0)
+    leaflet(map_filtered(), options = leafletOptions(maxZoom = 16)) |>
+      setView(lng = -87.68, lat = 41.84, zoom = 12) |>
+      addProviderTiles(providers$Esri.WorldGrayCanvas, group = "Gray (default)") |>
+      addTiles(group = "Streets & labels") |>
+      addCircleMarkers(lng = ~longitude, lat = ~latitude, radius = 3, stroke = FALSE,
+                       color = flag_blue, fillOpacity = 0.6,
+                       popup = ~paste0("<b>", street_name, "</b><br>",
+                                       format(crash_date, "%Y-%m-%d %H:%M"), "<br>",
+                                       first_crash_type, "<br>Injuries: ", injuries_total),
+                       clusterOptions = markerClusterOptions(),
+                       group = "Injury crashes 2024-2026") |>
+      addCircles(data = by_spot, lng = ~lon_r, lat = ~lat_r, label = ~street,
+                 radius = ~injury_crashes * 2, color = red_dark, weight = 1, fillOpacity = 0.4,
+                 popup = ~paste0("<b>", street, "</b><br>Injury crashes: ", injury_crashes,
+                                 "<br>Total crashes: ", n_crashes,
+                                 "<br>Injury share: ", pct(injury_share)),
+                 group = "Most dangerous spots") |>
+      addLayersControl(baseGroups = c("Gray (default)", "Streets & labels"),
+                       overlayGroups = c("Injury crashes 2024-2026", "Most dangerous spots"),
+                       options = layersControlOptions(collapsed = FALSE)) |>
+      addLegend(position = "bottomright", colors = c(flag_blue, red_dark),
+                labels = c("Injury crash (zoom in)", "Top-200 spot (2018-2026)"),
+                title = "Map layers")
+  })
+  
+  # Data Explorer: crash table with a filter box over each column
   output$detail_table <- renderDT({
-    req(nrow(filtered()) > 0)
-    table_data <- filtered() |>
-      mutate(crash_date = format(crash_date, "%Y-%m-%d %H:%M")) |>   # drop the misleading "Z"
+    table_data <- crashes_detail |>
+      mutate(crash_date = format(crash_date, "%Y-%m-%d %H:%M")) |>
       select(crash_date, weekday, street_name, weather_condition,
              lighting_condition, first_crash_type, injuries_total)
-    datatable(table_data, rownames = FALSE,
+    datatable(table_data, rownames = FALSE, filter = "top",
               colnames = c("Date/time", "Weekday", "Street", "Weather",
                            "Lighting", "Crash type", "Injuries"),
               options = list(pageLength = 10, scrollX = TRUE))
   })
   
-  # Table 2: top spots ranked by injury crashes (summary file, not filtered)
+  # Data Explorer: top spots, share as a rounded % number (sorts correctly)
   output$spots_table <- renderDT({
-    # Step 1: build the data (lat/lon show that repeated street names are different spots)
     spots <- by_spot |>
       arrange(desc(injury_crashes)) |>
+      mutate(injury_share = round(injury_share * 100, 1)) |>
       select(street, lat_r, lon_r, n_crashes, injury_crashes, injury_share)
-    
-    # Step 2: display it (column 6 = injury share, shown as %)
     datatable(spots, rownames = FALSE,
               colnames = c("Nearest street", "Latitude", "Longitude",
-                           "Number of Crashes", "Injury Crashes", "Injury Share"),
-              options = list(pageLength = 10)) |>
-      formatPercentage(6, digits = 1)
-  })
-  
-  output$hour_plot <- renderPlotly({
-    req(nrow(filtered()) > 0)
-    p <- filtered() |> count(hour) |>
-      ggplot(aes(x = hour, y = n)) + geom_col(fill = "lightblue") +
-      scale_x_continuous(breaks = seq(0, 21, by = 3), labels = fmt_hour(seq(0, 21, by = 3))) +
-      labs(title = "Injury crashes peak in the afternoon", x = "Hour of day (CT)", y = "Injury crashes") +
-      theme_minimal()
-    ggplotly(p) |> config(displayModeBar = FALSE)
-  })
-  
-  # Text under plot 1: peak hour under the current filters
-  output$hour_summary <- renderText({
-    req(nrow(filtered()) > 0)
-    peak <- filtered() |> count(hour, sort = TRUE) |> slice(1)
-    paste0("Under your filters, injury crashes peak at ", fmt_hour(peak$hour),
-           " with ", format(peak$n, big.mark = ","), " crashes.")
-  })
-  
-  # Plot 2: share of ALL crashes (2018-2026) that caused an injury, by hour (summary file, unfiltered)
-  output$share_plot <- renderPlotly({
-    p <- by_hour |>
-      ggplot(aes(x = hour, y = injury_share)) +
-      geom_line(color = "darkred") + geom_point(color = "darkred") +
-      scale_y_continuous(labels = scales::percent) +
-      scale_x_continuous(breaks = seq(0, 21, by = 3), labels = fmt_hour(seq(0, 21, by = 3))) +
-      labs(title = "Injury risk is highest late at night",
-           x = "Hour of day (CT)", y = "Share of crashes with an injury") +
-      theme_minimal()
-    ggplotly(p) |> config(displayModeBar = FALSE)
-  })
-  
-  # Map: filtered injury crashes (clustered) + top dangerous spots layer (summary file)
-  output$crash_map <- renderLeaflet({
-    req(nrow(filtered()) > 0)
-    leaflet(filtered(), options = leafletOptions(maxZoom = 16)) |>
-      setView(lng = -87.68, lat = 41.84, zoom = 11) |>   # set center view
-      addProviderTiles(providers$Esri.WorldGrayCanvas, group = "Gray (default)") |>   # free, no API key
-      addTiles(group = "Streets & labels") |>   
-      # Layer 1: individual injury crashes (filtered), with popups
-      addCircleMarkers(lng = ~longitude, lat = ~latitude, radius = 3, stroke = FALSE,
-                       color = "steelblue", fillOpacity = 0.5,
-                       popup = ~paste0("<b>", street_name, "</b><br>",
-                                       format(crash_date, "%Y-%m-%d %H:%M"), "<br>",
-                                       first_crash_type, "<br>Injuries: ", injuries_total),
-                       clusterOptions = markerClusterOptions(),
-                       group = "Injury crashes (filtered)") |>
-      # Layer 2: top 200 spots, circle size = injury crashes (radius in meters)
-      addCircles(data = by_spot, lng = ~lon_r, lat = ~lat_r, label = ~street,
-                 radius = ~injury_crashes * 2, color = "firebrick", weight = 1, fillOpacity = 0.4,
-                 popup = ~paste0("<b>", street, "</b><br>Injury crashes: ", injury_crashes,
-                                 "<br>Total crashes: ", n_crashes,
-                                 "<br>Injury share: ", pct(injury_share)),
-                 group = "Most dangerous spots") |>
-      # Let users turn each layer on/off, and explain the colors
-      addLayersControl(baseGroups    = c("Gray (default)", "Streets & labels"),
-                       overlayGroups = c("Injury crashes (filtered)", "Most dangerous spots"),
-                       options = layersControlOptions(collapsed = FALSE)) |>
-      addLegend(position = "bottomright", colors = c("steelblue", "firebrick"),
-                labels = c("Injury crash (2024-2026, filtered)", "Top-200 spot (2018-2026)"),
-                title = "Map layers")
+                           "Crashes", "Injury crashes", "Injury share (%)"),
+              options = list(pageLength = 10))
   })
 }
 
