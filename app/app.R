@@ -13,7 +13,7 @@ by_hour <- read_csv(paste0(base_url, "by-hour.csv"), show_col_types = FALSE)
 by_weather <- read_csv(paste0(base_url, "by-weather.csv"), show_col_types = FALSE)
 by_spot <- read_csv(paste0(base_url, "by-spot.csv"), show_col_types = FALSE)
 by_street <- read_csv(paste0(base_url, "by-street.csv"), show_col_types = FALSE)
-
+by_lighting <- read_csv(paste0(base_url, "by-lighting.csv"), show_col_types = FALSE)
 #Key numbers for the findings (from all crashes 2018-2026)
 pct <- function(x) paste0(round(x * 100, 1), "%")   #0.189 -> "18.9%"
 
@@ -37,6 +37,35 @@ snow_share <- by_weather |> filter(weather_condition == "SNOW")
 snow_share <- snow_share$injury_share
 
 top_spot <- by_spot |> arrange(desc(injury_crashes)) |> slice(1)
+
+spot_labels <- tibble(
+  lat_r = c(41.751, 41.722, 41.901, 41.976, 41.791, 41.823, 41.773, 41.888, 41.871, 41.895),
+  lon_r = c(-87.586, -87.585, -87.620, -87.905, -87.580, -87.685, -87.630, -87.621, -87.745, -87.746),
+  intersection = c("Stony Island Ave & 79th St", "Stony Island Ave & 95th St",
+                   "Lake Shore Dr NB (Oak St curve)", "O'Hare Terminal 2 roadway",
+                   "Lake Shore Dr & 57th Dr", "Western Ave & Pershing Rd",
+                   "Wentworth Ave & Marquette Rd", "Wacker Dr & Columbus Dr",
+                   "Cicero Ave & Lexington St", "Cicero Ave & Chicago Ave"),
+  detail = c("Near Skyway exit & entrance", "Near I-94 exit & entrance",
+             "Sharp curve near Oak Street Beach", "Could include departures and arrivals decks",
+             "Could include NB and SB Lake Shore Dr", "Divided lanes under train tracks",
+             "Divided lanes merge", "Could include Upper and Lower Wacker",
+             "Near I-290 exit ramp", "Both streets have multiple lanes"))
+
+# top 10 spots by injury crashes, with the labels joined on
+top_spots <- by_spot |>
+  arrange(desc(injury_crashes)) |>
+  slice(1:10) |>
+  left_join(spot_labels, by = c("lat_r", "lon_r"))
+
+# lighting: darkness vs. daylight injury share
+dark_share <- by_lighting |> filter(lighting_condition == "DARKNESS, LIGHTED ROAD")
+dark_share <- dark_share$injury_share
+day_share <- by_lighting |> filter(lighting_condition == "DAYLIGHT")
+day_share <- day_share$injury_share
+
+# street with most injury crashes
+top_street <- by_street |> arrange(desc(injury_crashes)) |> slice(1)
 
 # UI
 ui <- dashboardPage(
@@ -136,7 +165,7 @@ ui <- dashboardPage(
   )
 )
 
-# ===== SERVER =====
+# Server
 server <- function(input, output, session) {
   
   # ONE shared filtered dataset that every output uses
@@ -249,6 +278,7 @@ server <- function(input, output, session) {
   output$crash_map <- renderLeaflet({
     req(nrow(filtered()) > 0)
     leaflet(filtered(), options = leafletOptions(maxZoom = 16)) |>
+      setView(lng = -87.68, lat = 41.84, zoom = 11) |>   # set center view
       addProviderTiles(providers$Esri.WorldGrayCanvas, group = "Gray (default)") |>   # free, no API key
       addTiles(group = "Streets & labels") |>   
       # Layer 1: individual injury crashes (filtered), with popups
@@ -260,7 +290,7 @@ server <- function(input, output, session) {
                        clusterOptions = markerClusterOptions(),
                        group = "Injury crashes (filtered)") |>
       # Layer 2: top 200 spots, circle size = injury crashes (radius in meters)
-      addCircles(data = by_spot, lng = ~lon_r, lat = ~lat_r,
+      addCircles(data = by_spot, lng = ~lon_r, lat = ~lat_r, label = ~street,
                  radius = ~injury_crashes * 2, color = "firebrick", weight = 1, fillOpacity = 0.4,
                  popup = ~paste0("<b>", street, "</b><br>Injury crashes: ", injury_crashes,
                                  "<br>Total crashes: ", n_crashes,
