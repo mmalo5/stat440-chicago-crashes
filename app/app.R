@@ -6,29 +6,29 @@ library(DT)
 library(plotly)
 library(leaflet)
 
-# ---------------- Global ----------------
+### Global 
 # read the 4 data files once, from public GitHub links
 base_url <- "https://raw.githubusercontent.com/mmalo5/stat440-chicago-crashes/main/data/summaries/"
-crash_cube     <- read_csv(paste0(base_url, "crash-cube.csv"), show_col_types = FALSE)     # all crashes 2018-2026, summarized
-by_month       <- read_csv(paste0(base_url, "by-month.csv"), show_col_types = FALSE)       # monthly totals (chart 3, Friday)
-by_spot        <- read_csv(paste0(base_url, "by-spot.csv"), show_col_types = FALSE)        # top 200 ~100 m spots
+crash_cube <- read_csv(paste0(base_url, "crash-cube.csv"), show_col_types = FALSE) # all crashes 2018-2026, summarized
+by_month <- read_csv(paste0(base_url, "by-month.csv"), show_col_types = FALSE) # monthly totals (chart 3)
+by_spot <- read_csv(paste0(base_url, "by-spot.csv"), show_col_types = FALSE) # top 200 ~100 m spots
 crashes_detail <- read_csv(paste0(base_url, "crashes-detail.csv"), show_col_types = FALSE) # injury crashes 2024-2026
 
-# city of Chicago colors
+# Chicago colors
 flag_blue <- "#41B6E6"
 flag_red  <- "#E4002B"
 red_dark  <- "#981B1E"
 
 # helpers
-pct <- function(x) paste0(round(x * 100, 1), "%")   # 0.189 -> "18.9%"
-fmt_hour <- function(h) {                            # 0-23 -> "12am", "3pm"
-  case_when(h == 0  ~ "12am",
-            h < 12  ~ paste0(h, "am"),
+pct <- function(x) paste0(round(x*100, 1), "%") # 0.189 -> "18.9%"
+fmt_hour <- function(h) { # 0-23 -> "12am", "3pm"
+  case_when(h == 0 ~ "12am",
+            h < 12 ~ paste0(h, "am"),
             h == 12 ~ "12pm",
-            TRUE    ~ paste0(h - 12, "pm"))
+            TRUE ~ paste0(h-12, "pm"))
 }
 
-# key numbers for the overview cards for all crashes 2018-2026.
+# key numbers for the overview cards and charts for all crashes 2018-2026.
 hour_totals <- crash_cube |>
   group_by(hour) |>
   summarize(n_crashes = sum(n_crashes), injury_crashes = sum(injury_crashes)) |>
@@ -39,17 +39,24 @@ weather_totals <- crash_cube |>
   summarize(n_crashes = sum(n_crashes), injury_crashes = sum(injury_crashes)) |>
   mutate(injury_share = injury_crashes / n_crashes)
 
-busiest_hour     <- hour_totals |> arrange(desc(n_crashes)) |> slice(1)
-injury_peak_hour <- hour_totals |> arrange(desc(injury_crashes)) |> slice(1)
-riskiest_hour    <- hour_totals |> arrange(desc(injury_share)) |> slice(1)
-safest_hour      <- hour_totals |> arrange(injury_share) |> slice(1)
 
-rain_share  <- weather_totals |> filter(weather_group == "Rain")
-rain_share  <- rain_share$injury_share
+lighting_totals <- crash_cube |>
+  filter(lighting_condition != "UNKNOWN") |> # unknown removed
+  group_by(lighting_condition) |>
+  summarize(n_crashes = sum(n_crashes), injury_crashes = sum(injury_crashes)) |>
+  mutate(injury_share = injury_crashes / n_crashes)
+
+busiest_hour <- hour_totals |> arrange(desc(n_crashes)) |> slice(1)
+injury_peak_hour <- hour_totals |> arrange(desc(injury_crashes)) |> slice(1)
+riskiest_hour <- hour_totals |> arrange(desc(injury_share)) |> slice(1)
+safest_hour <- hour_totals |> arrange(injury_share) |> slice(1)
+
+rain_share <- weather_totals |> filter(weather_group == "Rain")
+rain_share <- rain_share$injury_share
 clear_share <- weather_totals |> filter(weather_group == "Clear")
 clear_share <- clear_share$injury_share
-snow_share  <- weather_totals |> filter(weather_group == "Snow/ice")
-snow_share  <- snow_share$injury_share
+snow_share <- weather_totals |> filter(weather_group == "Snow/ice")
+snow_share <- snow_share$injury_share
 
 # hand-labeled cross streets for the top 10 spots (the data only lists one street)
 spot_labels <- tibble(
@@ -73,19 +80,18 @@ top_spots <- by_spot |>
   left_join(spot_labels, by = c("lat_r", "lon_r"))
 
 # choices for the Results pulldowns
-weather_choices  <- sort(unique(crash_cube$weather_group))
+weather_choices <- sort(unique(crash_cube$weather_group))
 lighting_choices <- c("All", sort(unique(crash_cube$lighting_condition)))
-day_choices      <- c("All days", "Monday", "Tuesday", "Wednesday", "Thursday",
-                      "Friday", "Saturday", "Sunday")
-type_choices     <- c("All crash types", sort(unique(crash_cube$crash_type_group)))
+day_choices <- c("All days", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+type_choices <- c("All crash types", sort(unique(crash_cube$crash_type_group)))
 
-# ---------------- UI ----------------
+### UI
 ui <- navbarPage(
   title = "Chicago Crash Explorer",
   
   # Page 1: Overview (no sidebar)
   tabPanel("Overview",
-           p(strong("CHICAGO TRAFFIC CRASHES · 2018 – NOV 2026")),
+           p(strong("CHICAGO TRAFFIC CRASHES · 2018 - NOV 2026")),
            h2("Where, when, and under what conditions vehicle crashes resulted in injuries"),
            p("Use the tabs above to explore charts, a crash map, and the data behind them."),
            fluidRow(
@@ -103,9 +109,19 @@ ui <- navbarPage(
                h2(pct(rain_share)),
                p(paste0("of crashes in rain involve an injury, vs ", pct(clear_share),
                         " in clear weather and ", pct(snow_share), " in snow/ice."))))),
-           p("Charts and cards use all of the 977,907 crashes from 2018-2026. The map and crash table show the injury crashes from 2024-2026.")),
+           p("Charts and cards use all of the 977,907 crashes from 2018-2026. The map and crash table show the injury crashes from 2024-2026."),
+           hr(),
+           h3("Where injury crashes happen most"),
+           plotlyOutput("spots_bars"),
+           p("Injury crashes from 2018-2026. Cross streets were found manually, hover over a bar for details. 6 of 10 are near expressway ramps or road-design changes."),
+           hr(),
+           h3("Conditions linked to a higher share of injuries"),
+           fluidRow(
+             column(6, plotlyOutput("weather_bars")),
+             column(6, plotlyOutput("lighting_bars"))),
+           p("Share of crashes with an injury from all crashes 2018-2026. Unknown categories were removed.")),
   
-  # Page 2: Results/Findings (sidebar)
+  # Page 2: Results/Findings (sidebar = years + weather, used by every chart on this page)
   tabPanel("Results/Findings",
            sidebarLayout(
              sidebarPanel(width = 3,
@@ -113,22 +129,27 @@ ui <- navbarPage(
                                       value = c(2018, 2026), step = 1, sep = ""),
                           checkboxGroupInput("res_weather", "Weather:",
                                              choices = weather_choices, selected = weather_choices),
-                          selectInput("res_lighting", "Lighting:", choices = lighting_choices),
                           p("Note: 2026 includes Jan-Nov only")),
              mainPanel(width = 9,
                        h3("When crashes happen, and when injuries occur"),
                        fluidRow(
-                         column(6, selectInput("res_day", "Day of week:", choices = day_choices)),
-                         column(6, selectInput("res_type", "Crash type:", choices = type_choices))),
+                         column(4, selectInput("res_day", "Day of week:", choices = day_choices)),
+                         column(4, selectInput("res_type", "Crash type:", choices = type_choices)),
+                         column(4, selectInput("res_lighting", "Lighting:", choices = lighting_choices))),
                        h4("Crashes and injury crashes both peak in the late afternoon"),
                        plotlyOutput("hour_bars"),
                        textOutput("hour_text"),
                        h4("Fewer crashes happen at night, but a larger share of them injure someone"),
                        plotlyOutput("share_line"),
                        textOutput("share_text"),
-                       p("With narrow filters, points during the night are based on only a few crashes and may jump around."),
-                       # Friday: chart 3 (over time), chart 4 (weather), chart 5 (top intersections)
-                       hr()
+                       p("With narrow filters, points during the night may only have a few crashes and may jump around."),
+                       hr(),
+                       h3("How crashes changed over time"),
+                       p("This chart uses the filters on the sidebar: Years and Weather."),
+                       radioButtons("res_measure", "Show:", choices = c("Crashes", "Injury share"), inline = TRUE),
+                       plotlyOutput("month_line"),
+                       p("There is a noticeable drop in Spring 2020 around the time of the pandemic's stay-at-home order."),
+                       p("November 2026 is left out because it only has data through November 21st.")
              ))),
   
   # Page 3: Crash Map (sidebar, no year slider)
@@ -182,7 +203,7 @@ ui <- navbarPage(
   )
 )
 
-# ---------------- Server ----------------
+### Server
 server <- function(input, output) {
   
   # Results: cube filtered by the sidebar + pulldowns
@@ -210,14 +231,14 @@ server <- function(input, output) {
     p <- hour_summary() |>
       pivot_longer(c(n_crashes, injury_crashes), names_to = "type", values_to = "count") |>
       mutate(type = if_else(type == "n_crashes", "All crashes", "Injury crashes")) |>
-      ggplot(aes(x = hour, y = count, fill = type)) +
+      ggplot(aes(x = hour, y = count, fill = type, text = paste0(fmt_hour(hour), " · ", type, ": ", scales::comma(count)))) +
       geom_col(position = "dodge") +
       scale_fill_manual(values = c("All crashes" = flag_blue, "Injury crashes" = flag_red)) +
       scale_x_continuous(breaks = seq(0, 21, by = 3), labels = fmt_hour(seq(0, 21, by = 3))) +
       scale_y_continuous(labels = scales::comma) +
       labs(x = "Hour of day (CT)", y = "Crashes", fill = NULL) +
       theme_minimal()
-    ggplotly(p) |> config(displayModeBar = FALSE)
+    ggplotly(p, tooltip = "text") |> config(displayModeBar = FALSE)
   })
   
   output$hour_text <- renderText({
@@ -233,12 +254,13 @@ server <- function(input, output) {
     req(nrow(hour_summary()) > 0)
     top_y <- max(0.25, max(hour_summary()$injury_share))   # at least 0-25%, taller if a filter needs it
     p <- ggplot(hour_summary(), aes(x = hour, y = injury_share)) +
-      geom_line(color = flag_red) + geom_point(color = flag_red) +
+      geom_line(color = flag_red) +
+      geom_point(aes(text = paste0(fmt_hour(hour), ": ", pct(injury_share))), color = flag_red) +
       scale_y_continuous(limits = c(0, top_y), labels = scales::percent) +
       scale_x_continuous(breaks = seq(0, 21, by = 3), labels = fmt_hour(seq(0, 21, by = 3))) +
       labs(x = "Hour of day (CT)", y = "Share of crashes with an injury") +
       theme_minimal()
-    ggplotly(p) |> config(displayModeBar = FALSE)
+    ggplotly(p, tooltip = "text") |> config(displayModeBar = FALSE)
   })
   
   output$share_text <- renderText({
@@ -250,6 +272,61 @@ server <- function(input, output) {
            ", it is about ", round(low$injury_share * 100), ".")
   })
   
+  # Chart 3: monthly totals, filtered by the sidebar only (years + weather)
+  output$month_line <- renderPlotly({
+    d <- by_month |>
+      filter(year(month) >= input$res_years[1], year(month) <= input$res_years[2],
+             weather_group %in% input$res_weather,
+             month != as.Date("2026-11-01")) |>   # Nov 2026 is left out because it only has data through Nov 21.
+      group_by(month) |>
+      summarize(n_crashes = sum(n_crashes), injury_crashes = sum(injury_crashes)) |>
+      mutate(injury_share = injury_crashes / n_crashes)
+    req(nrow(d) > 0)
+    if (input$res_measure == "Crashes") {
+      p <- ggplot(d, aes(x = month, y = n_crashes, group = 1, text = paste0(format(month, "%b %Y"), ": ", scales::comma(n_crashes)))) +
+        geom_line(color = flag_blue) +
+        scale_y_continuous(labels = scales::comma) +
+        labs(x = NULL, y = "Crashes per Month")
+    } else {
+      p <- ggplot(d, aes(x = month, y = injury_share, group = 1, text = paste0(format(month, "%b %Y"), ": ", pct(injury_share)))) +
+        geom_line(color = flag_red) +
+        scale_y_continuous(limits = c(0, NA), labels = scales::percent) +
+        labs(x = NULL, y = "Share with an injury")
+    }
+    ggplotly(p + theme_minimal(), tooltip = "text") |> config(displayModeBar = FALSE)
+  })
+  
+  # top 10 locations by injury crashes (static)
+  output$spots_bars <- renderPlotly({
+    p <- ggplot(top_spots, aes(x = reorder(intersection, injury_crashes), y = injury_crashes, text = paste0(intersection, ": ", injury_crashes, " injury crashes<br>", detail))) +
+      geom_col(fill = red_dark) + 
+      coord_flip() + labs(x = NULL, y = "Injury crashes (2018-2026)") +
+      theme_minimal()
+    ggplotly(p, tooltip = "text") |> config(displayModeBar = FALSE)
+  })
+  
+  # injury share by weather static chart
+  output$weather_bars <- renderPlotly({
+    p <- weather_totals |>
+      filter(weather_group != "Other/unknown") |>
+      ggplot(aes(x = reorder(weather_group, injury_share), y = injury_share, text = paste0(weather_group, ": ", pct(injury_share)))) +
+      geom_col(fill = flag_red) +
+      coord_flip() + scale_y_continuous(labels = scales::percent) +
+      labs(x = NULL, y = "Share of crashes with an injury", title = "Weather") +
+      theme_minimal()
+    ggplotly(p, tooltip = "text") |> config(displayModeBar = FALSE)
+  })
+  
+  # injury share by lighting static chart
+  output$lighting_bars <- renderPlotly({
+    p <- lighting_totals |>
+      ggplot(aes(x = reorder(lighting_condition, injury_share), y = injury_share, text = paste0(lighting_condition, ": ", pct(injury_share)))) +
+      geom_col(fill = flag_red) + coord_flip() + scale_y_continuous(labels = scales::percent) +
+      labs(x = NULL, y = "Share of crashes with an injury", title = "Lighting") +
+      theme_minimal()
+    ggplotly(p, tooltip = "text") |> config(displayModeBar = FALSE)
+  })
+
   # Map: injury crashes filtered by time of day + street search
   map_filtered <- reactive({
     d <- crashes_detail
