@@ -88,27 +88,71 @@ type_choices <- c("All crash types", sort(unique(crash_cube$crash_type_group)))
 ### UI
 ui <- navbarPage(
   title = "Chicago Crash Explorer",
+  header = tags$head(
+    tags$link(rel = "stylesheet",
+              href = "https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700;800&display=swap"),
+    tags$style(HTML("
+      .navbar > .container-fluid,
+      body > .container-fluid > .tab-content {
+        max-width: 1280px; margin-left: auto; margin-right: auto;
+        padding-left: 24px; padding-right: 24px;
+      }
+      .navbar-default { background: #41B6E6; border: none; }
+      .navbar-default .navbar-brand { color: #003C68; font-weight: 800; font-size: 22px; }
+      .navbar-default .navbar-nav > li > a { color: #003C68; font-weight: 600; font-size: 16px; }
+      .navbar-default .navbar-nav > li > a:hover,
+      .navbar-default .navbar-nav > li > a:focus { color: #003C68; background: rgba(255,255,255,.3); }
+      .navbar-default .navbar-nav > .active > a,
+      .navbar-default .navbar-nav > .active > a:hover,
+      .navbar-default .navbar-nav > .active > a:focus {
+        color: #003C68; background: transparent;
+        box-shadow: inset 0 -4px 0 #003C68; font-weight: 800;
+      }
+      body { font-family: 'Source Sans 3', 'Helvetica Neue', Arial, sans-serif;
+             font-size: 16px; line-height: 1.5; color: #1a1a1a; }
+      h1, h2, h3, h4 { font-weight: 800; color: #000; letter-spacing: -0.2px; }
+      h2 { font-size: 32px; margin-top: 24px; }
+      h3 { font-size: 22px; margin-top: 32px; }
+      h5 { font-weight: 700; text-transform: uppercase; letter-spacing: 1px; }
+      .fact-row { display: flex; flex-wrap: wrap; }
+      .fact-row > [class*='col-'] { display: flex; }
+      .fact { flex: 1; border: none; border-radius: 0; box-shadow: none;
+              padding: 22px; margin-bottom: 20px; }
+      .fact h2 { font-size: 52px; font-weight: 800; margin: 6px 0; }
+      .fact h5 { margin: 0; font-size: 18px; }
+      .fact-where { background: #E4002B; color: #fff; }
+      .fact-when  { background: #fdb81e; color: #000; }
+      .fact-cond  { background: #005899; color: #fff; }
+      .fact-where h2, .fact-cond h2 { color: #fff; }
+      .marker-cluster-small, .marker-cluster-medium, .marker-cluster-large
+        { background-color: rgba(164,213,238,.6) !important; }
+      .marker-cluster-small div, .marker-cluster-medium div, .marker-cluster-large div
+        { background-color: rgba(0,117,187,.85) !important; color: #fff; font-weight: 700; }
+      table.dataTable thead th { background: #f1f1f1; font-weight: 700; }
+      .nav-tabs > li.active > a { font-weight: 700; border-top: 3px solid #0075BB; }
+    "))
+  ),
   
   # Page 1: Overview (no sidebar)
   tabPanel("Overview",
            p(strong("CHICAGO TRAFFIC CRASHES · 2018 - NOV 2026")),
            h2("Where, when, and under what conditions vehicle crashes resulted in injuries"),
            p("Use the tabs above to explore charts, a crash map, and the data behind them."),
-           fluidRow(
-             column(4, wellPanel(
-               h5("WHERE?"),
-               h2(top_spots$injury_crashes[1]),
-               p(paste0("injury crashes near ", top_spots$intersection[1], ", the most of any location in the city (2018-2026).")))),
-             column(4, wellPanel(
-               h5("WHEN?"),
-               h2(fmt_hour(busiest_hour$hour)),
-               p(paste0("is the busiest hour for crashes. Injury crashes peak at ",
-                        fmt_hour(injury_peak_hour$hour), ".")))),
-             column(4, wellPanel(
-               h5("WHICH CONDITIONS?"),
-               h2(pct(rain_share)),
-               p(paste0("of crashes in rain involve an injury, vs ", pct(clear_share),
-                        " in clear weather and ", pct(snow_share), " in snow/ice."))))),
+           fluidRow(class = "fact-row",
+                    column(4, wellPanel(class = "fact fact-where",
+                                        h5(icon("location-dot"), " Where?"),
+                                        h2(top_spots$injury_crashes[1]),
+                                        p(paste0("injury crashes near ", top_spots$intersection[1], ", the most of any location in the city (2018-2026).")))),
+                    column(4, wellPanel(class = "fact fact-when",
+                                        h5(icon("clock"), " When?"),
+                                        h2(fmt_hour(busiest_hour$hour)),
+                                        p(paste0("is the busiest hour for crashes. Injury crashes peak at ",
+                                                 fmt_hour(injury_peak_hour$hour), ".")))),
+                    column(4, wellPanel(class = "fact fact-cond",
+                                        h5(icon("cloud-sun-rain"), " Which conditions?"),
+                                        h2(pct(rain_share)),
+                                        p(paste0("of crashes in rain involve an injury, vs ", pct(clear_share),
+                                                 " in clear weather and ", pct(snow_share), " in snow/ice."))))),
            p("Charts and cards use all of the 977,907 crashes from 2018-2026. The map and crash table show the injury crashes from 2024-2026."),
            hr(),
            h3("Where injury crashes happen most"),
@@ -120,6 +164,7 @@ ui <- navbarPage(
              column(6, plotlyOutput("weather_bars")),
              column(6, plotlyOutput("lighting_bars"))),
            p("Share of crashes with an injury from all crashes 2018-2026. Unknown categories were removed.")),
+
   
   # Page 2: Results/Findings (sidebar = years + weather, used by every chart on this page)
   tabPanel("Results/Findings",
