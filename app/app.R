@@ -84,6 +84,7 @@ weather_choices <- sort(unique(crash_cube$weather_group))
 lighting_choices <- c("All", sort(unique(crash_cube$lighting_condition)))
 day_choices <- c("All days", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 type_choices <- c("All crash types", sort(unique(crash_cube$crash_type_group)))
+street_choices <- c("All streets", sort(unique(crashes_detail$street_name)))
 
 ### UI
 ui <- navbarPage(
@@ -202,13 +203,15 @@ ui <- navbarPage(
            sidebarLayout(
              sidebarPanel(width = 3,
                           radioButtons("map_time", "Time of day:", choices = c("All", "Day (6am-6pm)", "Night")),
-                          textInput("map_street", "Search street name:", placeholder = "e.g. WESTERN"),
+                          selectizeInput("map_street", "Street:", choices = street_choices),
                           p("Injury crashes from 2024-2026: numbered circles = groups, color = group size, red circles = top 200 spots from 2018-2026. Hover over a red circle to see the street.")),
              mainPanel(width = 9,
                        leafletOutput("crash_map", height = 800)))),
   
   # Page 4: Data Explorer (no sidebar; DT filters)
   tabPanel("Data Explorer",
+           h2("Data Explorer"),
+           p("Search, filter, and sort the data behind the charts and map."),
            tabsetPanel(
              tabPanel("Injury crashes (2024-2026)", DTOutput("detail_table")),
              tabPanel("Most dangerous spots (2018-2026)",
@@ -330,7 +333,7 @@ server <- function(input, output) {
     if (input$res_measure == "Crashes") {
       p <- ggplot(d, aes(x = month, y = n_crashes, group = 1, text = paste0(format(month, "%b %Y"), ": ", scales::comma(n_crashes)))) +
         geom_line(color = flag_blue) +
-        scale_y_continuous(labels = scales::comma) +
+        scale_y_continuous(limits = c(0, NA), labels = scales::comma) +
         labs(x = NULL, y = "Crashes per Month")
     } else {
       p <- ggplot(d, aes(x = month, y = injury_share, group = 1, text = paste0(format(month, "%b %Y"), ": ", pct(injury_share)))) +
@@ -380,9 +383,7 @@ server <- function(input, output) {
     } else if (input$map_time == "Night") {
       d <- d |> filter(hour < 6 | hour > 17)
     }
-    if (input$map_street != "") {
-      d <- d |> filter(str_detect(str_to_upper(street_name), str_to_upper(input$map_street)))
-    }
+    if (input$map_street != "All streets") d <- d |> filter(street_name == input$map_street)
     d
   })
   
@@ -419,10 +420,10 @@ server <- function(input, output) {
       mutate(crash_date = format(crash_date, "%Y-%m-%d %H:%M")) |>
       select(crash_date, weekday, street_name, weather_condition,
              lighting_condition, first_crash_type, injuries_total)
-    datatable(table_data, rownames = FALSE, filter = "top",
+    datatable(table_data, rownames = FALSE, filter = "top", class = "compact stripe hover",
               colnames = c("Date/time", "Weekday", "Street", "Weather",
                            "Lighting", "Crash type", "Injuries"),
-              options = list(pageLength = 10, scrollX = TRUE))
+              options = list(pageLength = 10, scrollX = TRUE, order = list(list(0, "desc"))))
   })
   
   # Data Explorer: top spots, share as a rounded % number (sorts correctly)
@@ -431,7 +432,7 @@ server <- function(input, output) {
       arrange(desc(injury_crashes)) |>
       mutate(injury_share = round(injury_share * 100, 1)) |>
       select(street, lat_r, lon_r, n_crashes, injury_crashes, injury_share)
-    datatable(spots, rownames = FALSE,
+    datatable(spots, rownames = FALSE, class = "compact stripe hover",
               colnames = c("Nearest street", "Latitude", "Longitude",
                            "Crashes", "Injury crashes", "Injury share (%)"),
               options = list(pageLength = 10))
